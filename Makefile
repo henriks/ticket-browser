@@ -1,12 +1,22 @@
-BINARY := ticket-browser
+GO ?= go
+BINARY ?= browser
 
-.PHONY: build run test
+.DEFAULT_GOAL := build
+
+.PHONY: all build compile run test clean
+
+all: build
 
 build:
-	go build -o $(BINARY) .
+	$(GO) build -o $(BINARY) .
+
+compile: build
 
 run: build
 	./$(BINARY) $(ARGS)
 
 test:
-	go test ./...
+	$(GO) test ./...
+
+clean:
+	rm -f $(BINARY)

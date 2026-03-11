@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"time"
 
 	"gopkg.in/yaml.v3"
 )
@@ -23,6 +24,7 @@ type Ticket struct {
 	Deps     []string `yaml:"deps"`
 	Path     string
 	Body     string
+	ModTime  time.Time `yaml:"-"`
 }
 
 type TicketSet struct {
@@ -50,10 +52,15 @@ func loadTickets(ticketsDir string) (*TicketSet, error) {
 		if err != nil {
 			return nil, fmt.Errorf("parse %s: %w", entry.Name(), err)
 		}
+		info, err := entry.Info()
+		if err != nil {
+			return nil, fmt.Errorf("stat %s: %w", entry.Name(), err)
+		}
 		if ticket.ID == "" {
 			ticket.ID = strings.TrimSuffix(entry.Name(), filepath.Ext(entry.Name()))
 		}
 		ticket.Path = path
+		ticket.ModTime = info.ModTime()
 		if ticket.Status == "" {
 			ticket.Status = "open"
 		}
@@ -88,10 +95,10 @@ func loadTickets(ticketsDir string) (*TicketSet, error) {
 		children[parent] = append(children[parent], id)
 	}
 
-	sortIDs(roots, tickets)
-	sortIDs(orphans, tickets)
+	sortRootIDs(roots, tickets)
+	sortRootIDs(orphans, tickets)
 	for parent, ids := range children {
-		sortIDs(ids, tickets)
+		sortChildIDs(ids, tickets)
 		children[parent] = ids
 	}
 
@@ -193,15 +200,100 @@ func normalizeList(items []string) []string {
 	return normalized
 }
 
-func sortIDs(ids []string, tickets map[string]*Ticket) {
+func sortRootIDs(ids []string, tickets map[string]*Ticket) {
 	sort.Slice(ids, func(i, j int) bool {
 		a := tickets[ids[i]]
 		b := tickets[ids[j]]
-		return ticketLess(a, b)
+		return rootTicketLess(a, b)
 	})
 }
 
-func ticketLess(a, b *Ticket) bool {
+func sortChildIDs(ids []string, tickets map[string]*Ticket) {
+	if len(ids) < 2 {
+		return
+	}
+
+	indegree := make(map[string]int, len(ids))
+	edges := make(map[string][]string, len(ids))
+	for _, id := range ids {
+		indegree[id] = 0
+	}
+
+	for _, id := range ids {
+		for _, dep := range tickets[id].Deps {
+			dep = strings.TrimSpace(dep)
+			if _, ok := indegree[dep]; !ok {
+				continue
+			}
+			edges[dep] = append(edges[dep], id)
+			indegree[id]++
+		}
+	}
+
+	ready := make([]string, 0, len(ids))
+	for _, id := range ids {
+		if indegree[id] == 0 {
+			ready = append(ready, id)
+		}
+	}
+	sortChildTieBreak(ready, tickets)
+
+	ordered := make([]string, 0, len(ids))
+	seen := make(map[string]bool, len(ids))
+	for len(ready) > 0 {
+		id := ready[0]
+		ready = ready[1:]
+		if seen[id] {
+			continue
+		}
+		seen[id] = true
+		ordered = append(ordered, id)
+
+		for _, next := range edges[id] {
+			indegree[next]--
+			if indegree[next] == 0 {
+				ready = append(ready, next)
+			}
+		}
+		sortChildTieBreak(ready, tickets)
+	}
+
+	if len(ordered) < len(ids) {
+		remaining := make([]string, 0, len(ids)-len(ordered))
+		for _, id := range ids {
+			if !seen[id] {
+				remaining = append(remaining, id)
+			}
+		}
+		sortChildTieBreak(remaining, tickets)
+		ordered = append(ordered, remaining...)
+	}
+
+	copy(ids, ordered)
+}
+
+func sortChildTieBreak(ids []string, tickets map[string]*Ticket) {
+	sort.Slice(ids, func(i, j int) bool {
+		return childTicketLess(tickets[ids[i]], tickets[ids[j]])
+	})
+}
+
+func rootTicketLess(a, b *Ticket) bool {
+	if rootStatusRank(a.Status) != rootStatusRank(b.Status) {
+		return rootStatusRank(a.Status) < rootStatusRank(b.Status)
+	}
+	return ticketTimeLess(a, b)
+}
+
+func childTicketLess(a, b *Ticket) bool {
+	return ticketTimeLess(a, b)
+}
+
+func ticketTimeLess(a, b *Ticket) bool {
+	if !a.ModTime.Equal(b.ModTime) {
+		return a.ModTime.Before(b.ModTime)
+	}
+
 	if rankType(a.Type) != rankType(b.Type) {
 		return rankType(a.Type) < rankType(b.Type)
 	}
@@ -221,6 +313,13 @@ func ticketLess(a, b *Ticket) bool {
 	}
 
 	return a.ID < b.ID
+}
+
+func rootStatusRank(status string) int {
+	if strings.EqualFold(status, "closed") {
+		return 1
+	}
+	return 0
 }
 
 func effectivePriority(priority *int) int {

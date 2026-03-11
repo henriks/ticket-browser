@@ -177,7 +177,7 @@ func (m *model) updateTree(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		if node == nil {
 			return m, nil
 		}
-		if m.expanded[node.ID] && len(m.data.Children[node.ID]) > 0 && !m.isRoot(node.ID) {
+		if m.expanded[node.ID] && len(m.data.Children[node.ID]) > 0 {
 			m.expanded[node.ID] = false
 		} else if parent := m.data.Tickets[node.ID].Parent; parent != "" {
 			m.selectID(parent)
@@ -244,12 +244,8 @@ func (m *model) paneStyles() (lipgloss.Style, lipgloss.Style) {
 	}
 
 	left := base.
-		Width(m.leftWidth).
-		Height(maxInt(3, m.height-1)).
 		BorderForeground(treeBorder)
 	right := base.
-		Width(maxInt(20, m.width-m.leftWidth)).
-		Height(maxInt(3, m.height-1)).
 		BorderForeground(previewBorder)
 	return left, right
 }
@@ -432,15 +428,6 @@ func (m *model) selectID(id string) {
 	}
 }
 
-func (m *model) isRoot(id string) bool {
-	for _, root := range m.data.Roots {
-		if root == id {
-			return true
-		}
-	}
-	return false
-}
-
 func (m *model) ensureTreeSelectionVisible() {
 	if m.treeVP.Height == 0 {
 		return
@@ -486,8 +473,10 @@ func (m *model) applyReload(msg reloadMsg) {
 	m.loading = false
 
 	nextExpanded := map[string]bool{}
-	for _, root := range m.data.Roots {
-		nextExpanded[root] = true
+	if len(m.expanded) == 0 {
+		for _, root := range m.data.Roots {
+			nextExpanded[root] = true
+		}
 	}
 	for id, open := range m.expanded {
 		if open {
